@@ -5,12 +5,26 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Le Juste Poids</title>
+    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
     <script src="connection.js"></script>
 </head>
 
 <body>
     <h1>Hébergeur</h1>
-    <img src="linkQR.jpeg" />
+
+    <div x-data>
+        <img x-show="$store.round == 0" src="linkQR.jpeg" />
+        <h1 x-show="$store.round > 0" x-text="'Manche ' + $store.round"></h1>
+        <ul>
+            <template x-for="player in $store.players">
+                <li>
+                    <h2 x-text="player.Name"></h2>
+                    <span x-show="$store.round == 0" x-text="player.Ready ? 'Prêt !' : 'En attente...'"></span>
+                    <span x-show="$store.round > 0" x-text="player.Ready ? 'À pesé !' : 'En train de soupeser'"></span>
+                </li>
+            </template>
+        </ul>
+    </div>
 </body>
 
 </html>
