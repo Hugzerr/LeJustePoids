@@ -17,104 +17,167 @@
 
         <!-- Lobby -->
         <template x-if="state=='lobby'" x-cloak>
-            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4"
-                x-init="playerCard = $refs.playerCard.innerHTML">
-                <template x-for="player in players">
-                    <div x-html="playerCard" class="col-span-2 md:col-span-1"></div>
-                </template>
-                <template x-if="isHost">
-                    <div
-                        class="flex justify-center col-start-1 row-span-2 lg:col-start-2 lg:row-end-4 col-span-2 row-start-1 ">
-                        <img src="http://localhost:18206/host/linkQR.jpeg" class="aspect-square max-w-md size-full" />
+            <div>
+                <template x-if="!isHost">
+                    <div class="flex flex-col items-center">
+                        <img @click="openSelection=true"
+                            :src="'https://api.dicebear.com/9.x/bottts-neutral/svg?seed='+name"
+                            class="rounded-full max-w-20 md:mx-auto" />
+                        <!-- TODO select avatarID with pictures -->
+                        <input class="min-w-0 max-w-80 px-4 py-2 bg-neutral-100 rounded-md text-2xl focus:outline-none"
+                            x-model="name" />
+                        <!-- Ready -->
+                        <div class="fixed left-0 bottom-5 flex w-full justify-center">
+                            <button @click="sendReady()"
+                                class="disabled:opacity-50 bg-amber-400 hover:bg-amber-100 active:bg-amber-500 rounded-lg p-2">
+                                Valider
+                            </button>
+                        </div>
+
+                        <!-- Modal -->
+                        <div class="p-5 fixed inset-0 flex justify-center items-center transition-opacity duration-300 ease-out z-9999"
+                            aria-hidden="true" role="dialog" x-show="openSelection" x-cloak x-transition>
+                            <div class="p-2 shadow-sm bg-indigo-200 rounded-2xl" @click.outside="openSelection = false">
+                                <div class="flex justify-between">
+                                    <p class="grow text-center font-semibold text-xl">Choisissez une icône
+                                    </p>
+                                    <button aria-label="Close" @click="openSelection=false">✖</button>
+                                </div>
+                                <div class="grid grid-cols-4">
+                                    <template x-for="i in 15">
+                                        <p @click="avatarID = i; openSelection = false" x-text="i"></p>
+                                    </template>
+                                </div>
+                                <div class="p-4 flex items-center justify-center gap-1">
+                                    <button @click="openSelection = false"
+                                        class="inline-grid place-items-center py-2 px-4 border align-middle select-none font-sans font-medium text-center transition-all duration-300 ease-in disabled:opacity-50 disabled:shadow-none disabled:pointer-events-none text-sm min-w-[38px] min-h-[38px] rounded-md bg-transparent border-transparent text-red-500 hover:bg-red-500/5 hover:border-red-500/5 shadow-none hover:shadow-none">
+                                        Annuler</button>
+                                    <!-- <button @click="sendGuess()"
+                                        class="inline-flex border font-sans font-medium text-center transition-all duration-300 ease-in disabled:opacity-50 disabled:shadow-none disabled:cursor-not-allowed data-[shape=pill]:rounded-full data-[width=full]:w-full focus:shadow-none text-sm rounded-md py-2 px-4 shadow-sm hover:shadow-md bg-slate-800 border-slate-800 text-slate-50 hover:bg-slate-700 hover:border-slate-700">
+                                        Valider</button> -->
+                                </div>
+                            </div>
+                        </div>
+
                     </div>
                 </template>
 
-                <!-- Start btn (TODO maybe) -->
-                <!-- <template x-if="isHost && round == 0">
-                    <div class="fixed left-0 bottom-5 flex w-full justify-center">
-                        <button :disabled="!hasPlayers || !allReady"
-                            class="disabled:opacity-50 bg-amber-400 hover:bg-amber-100 active:bg-amber-500 rounded-lg p-2">
-                            Lancer la partie
-                        </button>
+                <template x-if="isHost">
+                    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4"
+                        x-init="playerCard = $refs.playerCard.innerHTML">
+                        <template x-for="player in players" :key="player.ID">
+                            <div x-data="{readyText: 'Prêt!', waitingText: 'En attente...'}" x-html="playerCard"
+                                class="col-span-2 md:col-span-1"></div>
+                        </template>
+                        <template x-if="isHost">
+                            <div
+                                class="flex justify-center col-start-1 row-span-2 lg:col-start-2 lg:row-end-4 col-span-2 row-start-1 ">
+                                <img src="http://localhost:18206/host/linkQR.jpeg"
+                                    class="aspect-square max-w-md size-full" />
+                            </div>
+                        </template>
                     </div>
-                </template> -->
+                </template>
             </div>
         </template>
 
         <!-- Payers are guessing -->
-        <template x-if="state=='guessing'" x-cloak>
+        <template x-if="isHost && state=='guessing'" x-cloak>
             <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4"
                 x-init="playerCard = $refs.playerCard.innerHTML">
                 <template x-for="player in players">
-                    <div x-html="playerCard" class="col-span-2 md:col-span-1"></div>
+                    <div x-data="{readyText: 'À pesé!', waitingText: 'Soupesage en cours...'}" x-html="playerCard"
+                        class="col-span-2 md:col-span-1"></div>
                 </template>
             </div>
         </template>
 
-        <!-- TODO use same player card as reveal (with score instead of guess) -->
-        <template x-if="state=='score'" x-cloak>
+        <!-- Leaderboard -->
+        <template x-if="isHost && state=='score'" x-cloak>
             <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4"
                 x-init="playerCard = $refs.playerCard2.innerHTML">
-                <template x-for="player in players">
-                    <div x-data="{text:'Score: ' + player.Score}" x-html="playerCard" class="col-span-2 md:col-span-1">
+                <template x-for="playerID in leaderboard">
+                    <div x-data="{player:players[playerID], text:players[playerID].Score}" x-html="playerCard"
+                        class="col-span-2 md:col-span-1">
+                    </div>
+                </template>
+                <!-- Play again button -->
+                <template x-if="isHost">
+                    <div class="fixed left-0 bottom-5 flex w-full justify-center">
+                        <button @click="nextRound()"
+                            class="disabled:opacity-50 bg-amber-400 hover:bg-amber-100 active:bg-amber-500 rounded-lg p-2">
+                            Rejouer
+                        </button>
                     </div>
                 </template>
             </div>
+
         </template>
 
 
         <!-- Guess form -->
-        <!-- <div class="flex flex-col items-center justify-center gap-1 ">
-            <p x-text="'Manche ' + round" class="text-6xl font-bold text-cyan-600 text-center"></p>
-            < !-- Input + unit selection -- >
-            <div
-                class="flex items-center max-w-full rounded-md bg-neutral-100 outline-1 -outline-offset-1 outline-gray-600 has-[input:focus-within]:outline-2 has-[input:focus-within]:-outline-offset-2 has-[input:focus-within]:outline-indigo-500">
-                <input @change="hasValue = event.target.value != ''"
-                    class="min-w-0 px-4 py-2 bg-neutral-100 rounded-md text-2xl focus:outline-none" type="number"
-                    step=".1" x-model="guess.value" />
-                <div class="grid shrink-0 grid-cols-1 focus-within:relative h-full">
-                    <select id="unit" name="unit" aria-label="Unit" x-model="guess.unit"
-                        class="col-start-1 row-start-1 w-full appearance-none rounded-md py-1.5 pr-7 pl-3 text-base">
-                        <option>kg</option>
-                        <option>g</option>
-                    </select>
-                    <svg viewBox="0 0 16 16" fill="currentColor" data-slot="icon" aria-hidden="true"
-                        class="pointer-events-none col-start-1 row-start-1 mr-2 size-5 self-center justify-self-end text-gray-400 sm:size-4">
-                        <path
-                            d="M4.22 6.22a.75.75 0 0 1 1.06 0L8 8.94l2.72-2.72a.75.75 0 1 1 1.06 1.06l-3.25 3.25a.75.75 0 0 1-1.06 0L4.22 7.28a.75.75 0 0 1 0-1.06Z"
-                            clip-rule="evenodd" fill-rule="evenodd" />
-                    </svg>
+        <template x-if="!isHost && state == 'guessing'">
+            <div>
+                <div class="flex flex-col items-center justify-center gap-1 ">
+                    <p x-text="'Manche ' + round" class="text-6xl font-bold text-cyan-600 text-center"></p>
+                    <!-- Input + unit selection -->
+                    <div
+                        class="flex items-center max-w-full rounded-md bg-neutral-100 outline-1 -outline-offset-1 outline-gray-600 has-[input:focus-within]:outline-2 has-[input:focus-within]:-outline-offset-2 has-[input:focus-within]:outline-indigo-500">
+                        <input :disabled="guessed"
+                            class="min-w-0 px-4 py-2 bg-neutral-100 rounded-md text-2xl focus:outline-none"
+                            type="number" step=".1" x-model="guess.value" />
+                        <div class="grid shrink-0 grid-cols-1 focus-within:relative h-full">
+                            <select id="unit" name="unit" aria-label="Unit" x-model="guess.unit"
+                                class="col-start-1 row-start-1 w-full appearance-none rounded-md py-1.5 pr-7 pl-3 text-base">
+                                <option>kg</option>
+                                <option>g</option>
+                            </select>
+                            <svg viewBox="0 0 16 16" fill="currentColor" data-slot="icon" aria-hidden="true"
+                                class="pointer-events-none col-start-1 row-start-1 mr-2 size-5 self-center justify-self-end text-gray-400 sm:size-4">
+                                <path
+                                    d="M4.22 6.22a.75.75 0 0 1 1.06 0L8 8.94l2.72-2.72a.75.75 0 1 1 1.06 1.06l-3.25 3.25a.75.75 0 0 1-1.06 0L4.22 7.28a.75.75 0 0 1 0-1.06Z"
+                                    clip-rule="evenodd" fill-rule="evenodd" />
+                            </svg>
+                        </div>
+                    </div>
+                    <button :disabled="guess.value == '' || guessed"
+                        class="rounded-md text-center text-base bg-amber-600 w-fit px-4 py-2 disabled:opacity-50"
+                        x-ref="sendBtn" @click="openModal = true">Peser</button>
                 </div>
-            </div>
-            <button :disabled="!hasValue"
-                class="rounded-md text-center text-base bg-amber-600 w-fit px-4 py-2 disabled:opacity-50"
-                x-ref="sendBtn" @click="openModal = true">Peser</button>
-        </div>
 
-        <div class="p-5 fixed inset-0 flex justify-center items-center transition-opacity duration-300 ease-out z-9999"
-            aria-hidden="true" role="dialog" x-show="openModal" @click.outside="openModal = false" x-cloak x-transition>
-            <div class="p-2 shadow-sm bg-indigo-200 rounded-2xl">
-                <div class="flex justify-between">
-                    <p class="grow text-center text-red-700 font-semibold text-xl">C'est votre ultime bafouille ?</p>
-                    <button aria-label="Close" @click="openModal=false">✖</button>
-                </div>
-                <p x-text="guess.value + guess.unit" class="text-center text-3xl"></p>
-                <p> Une fois votre réponse envoyée, vous ne pourrez plus la changer.</p>
-                <div class="p-4 flex items-center justify-center gap-1">
-                    <button @click="openModal = false"
-                        class="inline-grid place-items-center py-2 px-4 border align-middle select-none font-sans font-medium text-center transition-all duration-300 ease-in disabled:opacity-50 disabled:shadow-none disabled:pointer-events-none text-sm min-w-[38px] min-h-[38px] rounded-md bg-transparent border-transparent text-red-500 hover:bg-red-500/5 hover:border-red-500/5 shadow-none hover:shadow-none">Non</button>
-                    <button @click="sendGuess"
-                        class="inline-flex border font-sans font-medium text-center transition-all duration-300 ease-in disabled:opacity-50 disabled:shadow-none disabled:cursor-not-allowed data-[shape=pill]:rounded-full data-[width=full]:w-full focus:shadow-none text-sm rounded-md py-2 px-4 shadow-sm hover:shadow-md bg-slate-800 border-slate-800 text-slate-50 hover:bg-slate-700 hover:border-slate-700">Oui</button>
+                <!-- Modal -->
+                <div class="p-5 fixed inset-0 flex justify-center items-center transition-opacity duration-300 ease-out z-9999"
+                    aria-hidden="true" role="dialog" x-show="openModal" x-cloak x-transition>
+                    <div class="p-2 shadow-sm bg-indigo-200 rounded-2xl" @click.outside="openModal = false">
+                        <div class="flex justify-between">
+                            <p class="grow text-center text-red-700 font-semibold text-xl">C'est votre ultime bafouille
+                                ?
+                            </p>
+                            <button aria-label="Close" @click="openModal=false">✖</button>
+                        </div>
+                        <p x-text="guess.value + guess.unit" class="text-center text-3xl"></p>
+                        <p> Une fois votre réponse envoyée, vous ne pourrez plus la changer.</p>
+                        <div class="p-4 flex items-center justify-center gap-1">
+                            <button @click="openModal = false"
+                                class="inline-grid place-items-center py-2 px-4 border align-middle select-none font-sans font-medium text-center transition-all duration-300 ease-in disabled:opacity-50 disabled:shadow-none disabled:pointer-events-none text-sm min-w-[38px] min-h-[38px] rounded-md bg-transparent border-transparent text-red-500 hover:bg-red-500/5 hover:border-red-500/5 shadow-none hover:shadow-none">Non</button>
+                            <button @click="sendGuess()"
+                                class="inline-flex border font-sans font-medium text-center transition-all duration-300 ease-in disabled:opacity-50 disabled:shadow-none disabled:cursor-not-allowed data-[shape=pill]:rounded-full data-[width=full]:w-full focus:shadow-none text-sm rounded-md py-2 px-4 shadow-sm hover:shadow-md bg-slate-800 border-slate-800 text-slate-50 hover:bg-slate-700 hover:border-slate-700">Oui</button>
+                        </div>
+                    </div>
                 </div>
             </div>
-        </div> -->
+        </template>
 
 
         <!-- Reveal -->
-        <template x-if="state=='reveal'" x-cloak>
-            <div class="grid" x-init="reveal()"> <!-- start reveal interval in x-init -->
+        <template x-if="isHost &&  state=='reveal'" x-cloak>
+            <div class="grid" x-init="reveal(); playerCard = $refs.playerCard2.innerHTML">
+                <!-- start reveal interval in x-init -->
                 <template x-for="player in revealPlayers">
-                    <div class="flex flex-row gap-2 items-center p-4">
+                    <div x-data="{text:player.Guesses[round-1] + 'g'}" x-html="playerCard">
+                        <!-- class="col-span-2 md:col-span-1" -->
+                    </div>
+                    <!-- <div class="flex flex-row gap-2 items-center p-4">
                         <img :src="player.Avatar" class="rounded-full max-w-20 size-auto" />
                         <div class="grow pl-2">
                             <div class="flex flex-row gap-2 items-center justify-between">
@@ -123,31 +186,32 @@
                                 <p x-text="player.Guesses[round-1]" class="text-4xl"></p>
                             </div>
                         </div>
-                    </div>
+                    </div> -->
                 </template>
 
                 <!-- Next btn -->
-                <div class="fixed bottom-5 flex w-full justify-center">
+                <div class="fixed left-0 bottom-5 flex w-full justify-center">
                     <button :disabled="revealIndex < playerCount" @click="nextRound()"
-                        class="left-0 disabled:opacity-50 bg-amber-400 hover:bg-amber-100 active:bg-amber-500 rounded-lg p-2">
+                        x-text="round < 3 ? 'Manche suivante':'Terminer'"
+                        class=" disabled:opacity-50 bg-amber-400 hover:bg-amber-100 active:bg-amber-500 rounded-lg p-2">
                         Manche suivante
                     </button>
                 </div>
             </div>
         </template>
 
-        <template x-if="state=='weighing'" x-cloak>
+        <!-- Input correct weight to calculate scores -->
+        <template x-if="isHost && state=='weighing'" x-cloak>
             <div class="flex flex-col items-center justify-center gap-1 ">
                 <p class="text-3xl font-bold text-cyan-600 text-center">Saisissez le vrai poids pour calculer les scores
                 </p>
 
                 <div
                     class="flex items-center max-w-full rounded-md bg-neutral-100 outline-1 -outline-offset-1 outline-gray-600 has-[input:focus-within]:outline-2 has-[input:focus-within]:-outline-offset-2 has-[input:focus-within]:outline-indigo-500">
-                    <input @change="hasValue = event.target.value != ''"
-                        class="min-w-0 px-4 py-2 bg-neutral-100 rounded-md text-2xl focus:outline-none" type="number"
-                        step=".1" x-model="guess.value" />
+                    <input class="min-w-0 px-4 py-2 bg-neutral-100 rounded-md text-2xl focus:outline-none" type="number"
+                        step=".1" x-model="input.value" />
                     <div class="grid shrink-0 grid-cols-1 focus-within:relative h-full">
-                        <select id="unit" name="unit" aria-label="Unit" x-model="guess.unit"
+                        <select id="unit" name="unit" aria-label="Unit" x-model="input.unit"
                             class="col-start-1 row-start-1 w-full appearance-none rounded-md py-1.5 pr-7 pl-3 text-base">
                             <option>kg</option>
                             <option>g</option>
@@ -160,7 +224,7 @@
                         </svg>
                     </div>
                 </div>
-                <button :disabled="!hasValue"
+                <button :disabled="input.value == ''"
                     class="rounded-md text-center text-base bg-amber-600 w-fit px-4 py-2 disabled:opacity-50"
                     x-ref="sendBtn" @click="sendWeight()">Envoyer</button>
             </div>
@@ -170,13 +234,17 @@
 
 </body>
 
+<!-- Components for player profile displaying -->
 <template x-ref="playerCard">
     <div class="flex flex-row gap-2 items-center p-4 md:block">
         <img :src="player.Avatar" class="rounded-full max-w-20 size-auto md:mx-auto" />
         <div class="grow pl-2">
             <div class="flex flex-row gap-2 items-center justify-between relative md:py-4 md:justify-end">
-                <p class="text-2xl font-semibold text-black text-center w-max md:w-full md:absolute"
-                    x-text="player.Name"></p>
+                <div>
+                    <p class="text-2xl font-semibold text-black text-center w-max md:w-full md:absolute"
+                        x-text="player.Name"></p>
+                    <p class="" x-text="player.Ready ? readyText : waitingText"></p>
+                </div>
                 <img :src="player.Ready ? './img/check.png' : './img/cross.png'" class="size-8" />
             </div>
         </div>
@@ -188,10 +256,10 @@
         <img :src="player.Avatar" class="rounded-full max-w-20 size-auto" />
         <div class="grow pl-2">
             <div class="flex flex-row gap-2 items-center justify-between">
-                <p class="text-2xl font-semibold text-black text-center w-max" x-text="player.Name"></p>
-                <img :src="player.Ready ? './img/check.png' : './img/cross.png'" class="size-8" />
+                <p class="text-2xl font-semibold text-black text-center w-max" x-text="player.Name">
+                </p>
+                <p x-text="text" class="text-4xl"></p>
             </div>
-            <p x-text="text"></p>
         </div>
     </div>
 </template>

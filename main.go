@@ -30,23 +30,23 @@ type Player struct{
 type GameState int
 const(
     Joining GameState = iota
-    Ready
-    Playing
+    Guessing
+    Weighing
     Over
 )
 
-type Game struct{
-    Players map[*Player]bool
-    State GameState
-    Round int
-}
+// type Game struct{
+//     Players map[*Player]bool
+//     State GameState
+//     Round int
+// }
 
 type wsMsg struct{
-    Name string
-    Message string
-    Number float64
-    Player Player
-    Bool bool
+    Name string 
+    Message string 
+    Number float64 
+    Player *Player
+    Bool bool 
     Players map[string]Player
 }
 
@@ -56,14 +56,18 @@ var hostWs *websocket.Conn
 
 var roundIndex = 0;
 
+var gameState = Joining
+
 func main() {
     c_fs := http.FileServer(http.Dir("./static/common"))
 	http.Handle("/common/", http.StripPrefix("/common/", c_fs))
 
-
+    
+    
     // Player client
-    p_fs := http.FileServer(http.Dir("./static/player"))
-	http.Handle("/", p_fs)
+	http.Handle("/player/", http.StripPrefix("/player/", c_fs))
+    // p_fs := http.FileServer(http.Dir("./static/player"))
+	// http.Handle("/", p_fs)
     
     // Host client + Websocket
     h_fs := http.FileServer(http.Dir("./static/host"))
@@ -111,7 +115,7 @@ func handlePlayerWebSocket(w http.ResponseWriter, r *http.Request) {
     namesID++
     players[&player] = true
 
-    sendHost(&wsMsg{Name: "open", Player: player})
+    sendHost(&wsMsg{Name: "open", Player: &player})
 
     conn.WriteJSON("Hello player");
     log.Println("Client from " + conn.RemoteAddr().String() + " connected")
@@ -129,11 +133,18 @@ func handlePlayerWebSocket(w http.ResponseWriter, r *http.Request) {
             sendHost(&wsMsg{Name: "close", Message: player.ID})
             break read
         case "ready":
+            if gameState != Joining {
+                log.Println("Err: nothing to be ready for")
+                break
+            }
             player.Ready = msg.Bool
-            sendHost(&wsMsg{Name: "ready", Message: player.ID, Bool: player.Ready})
+            player.Avatar = fmt.Sprintf("https://api.dicebear.com/9.x/bottts-neutral/svg?seed=%f", msg.Number)
+            player.Name = msg.Message
+            sendHost(&wsMsg{Name: "ready", Message: player.ID, Player: &player})
         
             if AllReady()  {
                 // Start game
+                gameState = Guessing
                 NextRound()
             }
         case "guess":
@@ -199,19 +210,27 @@ func handleHostWebSocket(w http.ResponseWriter, r *http.Request) {
             break read
 
         case "next":
+            // Safety check
             if roundIndex != int(msg.Number) - 1 {
                 log.Println("Er: Can not proceed to next round : mismatch between client and server round number")
                 break
             }
             NextRound()
+            if roundIndex == 4 {
+                gameState = Weighing
+            }
             
         case "weigh":
             if roundIndex < 4 {
                 log.Println("Err: we are not done")
                 break
             }
+            roundIndex++
+
             CalculatePoints(msg.Number)
-            conn.WriteJSON(wsMsg{Name: "score", Players: sendPlayers()})
+            // Send scores to host
+            conn.WriteJSON(wsMsg{Name: "score", Players: sendPlayers(), Number: float64(roundIndex)})
+            // TODO broadcast scores
             
         case "serverError":
             log.Printf("Server error: %v", msg)
@@ -308,6 +327,15 @@ func AllReady()bool{
 
 func NextRound(){
     roundIndex++
+
+    // If game over, start new game
+    if roundIndex > 5 {
+        roundIndex = 1
+        // Reset guesses
+        for player := range players {
+            player.Guesses = [3]float64{}
+        }
+    }
     
     msg := &wsMsg{Name: "next", Number: float64(roundIndex)}
     sendHost(msg)
