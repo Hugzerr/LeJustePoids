@@ -2,20 +2,26 @@ package main
 
 import (
 	"fmt"
+	"image"
+	"image/png"
 	"log"
 	"math"
 	"net"
 	"net/http"
+	"os"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/gorilla/websocket"
+	"golang.org/x/image/draw"
 
 	"github.com/yeqown/go-qrcode/v2"
 	"github.com/yeqown/go-qrcode/writer/standard"
 )
 
 const PORT = "18206"
+
 
 type Player struct{
     ID string
@@ -27,6 +33,37 @@ type Player struct{
     _conn *websocket.Conn
 }
 
+func (p *Player) resetGuesses(){
+    p.Guesses = [3]float64{}
+}
+
+type DisconnectedPlayer struct{
+    Player *Player
+    Round int
+}
+
+func (dp *DisconnectedPlayer) canRejoin() bool{
+    if roundIndex == 0 || roundIndex == 5 { // Game not started yet or already over
+        log.Println("game not started")
+        dp.Player.Ready = false
+        return  true
+    }
+    if dp.Round == roundIndex || roundIndex == 1 { // Still in the same round (or first round)
+        // Check if player has answered or still can because the round is not finished
+        log.Println("left in this round or round 1")
+        return dp.Player.Guesses[roundIndex - 1] != 0 || !AllReady()
+    }
+    
+    if dp.Round == roundIndex - 1 { // Already in the next round
+        dp.Player.Ready = false 
+        log.Println("left in previous round")
+        // Check if player had guessed in previous round
+        return dp.Player.Guesses[roundIndex - 2] != 0
+    }
+
+    return false
+}
+
 type GameState int
 const(
     Joining GameState = iota
@@ -34,12 +71,6 @@ const(
     Weighing
     Over
 )
-
-// type Game struct{
-//     Players map[*Player]bool
-//     State GameState
-//     Round int
-// }
 
 type wsMsg struct{
     Name string 
@@ -52,17 +83,20 @@ type wsMsg struct{
 
 // Connected players
 var players = make(map[*Player]bool)
+var disconnectedPlayers = make(map[string]*DisconnectedPlayer)
+var waitingPlayers = make(map[string]*Player)
 var hostWs *websocket.Conn
 
 var roundIndex = 0;
 
 var gameState = Joining
 
+var remoteAddr string
+
 func main() {
     c_fs := http.FileServer(http.Dir("./static/common"))
 	http.Handle("/common/", http.StripPrefix("/common/", c_fs))
 
-    
     
     // Player client
 	http.Handle("/player/", http.StripPrefix("/player/", c_fs))
@@ -84,7 +118,7 @@ func main() {
     
     log.Println("LAN Game Server running on :" + PORT)
     
-    remoteAddr := "http://" + GetOutboundIP() + ":" + PORT
+    remoteAddr = "http://" + GetOutboundIP() + ":" + PORT
     localAddr := "http://localhost:" + PORT
     log.Println("Visit " + localAddr)
     
@@ -100,22 +134,54 @@ func main() {
     log.Fatal(http.ListenAndServe("0.0.0.0:" + PORT, nil))
 }
 
-
-var names = []string{"John", "Lily", "Amhed", "Tania", "Max", "Tim", "Pitou", "Satia"}
-var namesID = 0
-
 func handlePlayerWebSocket(w http.ResponseWriter, r *http.Request) {
     var upgrader = websocket.Upgrader{}
     conn, _ := upgrader.Upgrade(w, r, nil)
     defer conn.Close()
 
-    log.Printf("client local addr = %v, remote addr = %v", conn.LocalAddr(), conn.RemoteAddr())
-    
-    player := Player{Name:names[namesID], ID:fmt.Sprintf("%d", time.Now().UnixMilli()), _conn:conn, Avatar: "https://api.dicebear.com/9.x/bottts-neutral/svg?seed=" + names[namesID], Guesses: [3]float64{15, 12, 14}}
-    namesID++
-    players[&player] = true
+    clientIP, _, _ := net.SplitHostPort(conn.RemoteAddr().String())
 
-    sendHost(&wsMsg{Name: "open", Player: &player})
+    log.Printf("client local addr = %v, remote addr = %v", conn.LocalAddr(), conn.RemoteAddr())
+
+    var player *Player
+    // Check if player already joined
+    disconnectedPlayer, ok := disconnectedPlayers[clientIP]
+    canJoin := false
+    if ok { // If player was disconnected
+        player = disconnectedPlayer.Player
+        player._conn = conn // Replace lost connection with this one
+        if disconnectedPlayer.canRejoin() {
+            canJoin = true
+            log.Printf("Player %s joined mid game", clientIP)
+        } else { // Waitlist to join at the end of the game
+            log.Printf("Player %s is waiting to join", clientIP)
+            waitingPlayers[clientIP] = disconnectedPlayer.Player
+        }
+        delete(disconnectedPlayers, clientIP)
+        log.Printf("Player %s is back", player.Name)
+
+    } else { // New player
+        player = &Player{ // Init new player
+            Name:"Michel", 
+            ID:fmt.Sprintf("%d", time.Now().UnixMilli()), 
+            _conn:conn, 
+            Avatar: "balance:black",
+        }
+        if roundIndex == 0 || roundIndex == 5 { // Check if game is already started
+            canJoin = true
+        } else { // Add to queue
+            waitingPlayers[clientIP] = player
+        }
+    }
+    
+    if canJoin {
+        // Add player
+        players[player] = true
+        conn.WriteJSON(wsMsg{Name: "init", Player: player, Number: float64(roundIndex)})
+        sendHost(&wsMsg{Name: "open", Player: player})
+    } else {
+        conn.WriteJSON(wsMsg{Name: "init", Player: player, Number: -1}) 
+    }
 
     conn.WriteJSON("Hello player");
     log.Println("Client from " + conn.RemoteAddr().String() + " connected")
@@ -127,26 +193,40 @@ func handlePlayerWebSocket(w http.ResponseWriter, r *http.Request) {
         switch msg.Name{
         case "message":
             log.Printf("Message from player: %v", msg.Message)
+
         case "close":
             // Remove from player list + notify host
-            delete(players, &player)
+            delete(players, player)
+            delete(waitingPlayers, clientIP) // In case player was in queue to come back
             sendHost(&wsMsg{Name: "close", Message: player.ID})
             break read
+
+        case "closeError": // Player disconnected unwantingly (wait for reconnect)
+            // Add to disconnected player (indentified by IP)
+            disconnectedPlayers[clientIP]=&DisconnectedPlayer{Player: player, Round: roundIndex}
+            delete(players, player)
+            delete(waitingPlayers, clientIP)
+            sendHost(&wsMsg{Name: "close", Message: player.ID})
+            break read
+
         case "ready":
-            if gameState != Joining {
+            if gameState != Joining && gameState != Over {
                 log.Println("Err: nothing to be ready for")
                 break
             }
             player.Ready = msg.Bool
-            player.Avatar = fmt.Sprintf("https://api.dicebear.com/9.x/bottts-neutral/svg?seed=%f", msg.Number)
-            player.Name = msg.Message
-            sendHost(&wsMsg{Name: "ready", Message: player.ID, Player: &player})
+            // TODO this bad
+            profile := strings.Split(msg.Message, "<>")
+            player.Name = profile[0]
+            player.Avatar = profile[1]
+            sendHost(&wsMsg{Name: "ready", Message: player.ID, Player: player})
         
-            if AllReady()  {
+            if gameState == Joining && AllReady()  {
                 // Start game
                 gameState = Guessing
                 NextRound()
             }
+
         case "guess":
             // Check that they can guess
             if roundIndex == 0 {
@@ -165,6 +245,7 @@ func handlePlayerWebSocket(w http.ResponseWriter, r *http.Request) {
                 // Send all guesses for reveal
                 sendHost(&wsMsg{Name: "reveal", Players: sendPlayers()})
             }
+            
         case "serverError":
             log.Printf("Server error: %v", msg)
         default:
@@ -172,7 +253,7 @@ func handlePlayerWebSocket(w http.ResponseWriter, r *http.Request) {
         }
     }
 
-    log.Println("player disconnected")
+    log.Printf("player %s disconnected", player.Name)
 }
         
 func handleHostWebSocket(w http.ResponseWriter, r *http.Request) {
@@ -184,20 +265,8 @@ func handleHostWebSocket(w http.ResponseWriter, r *http.Request) {
     
     hostWs = conn
 
-
     // Send already connected players to host UI
-    playersMap := make(map[string]Player, len(players))
-    for player := range players{
-        if !AllReady(){
-            p := *player
-            p.Guesses = [3]float64{} // Don't send guesses
-            playersMap[player.ID]=Player(p)
-        } else{
-            playersMap[player.ID]=Player(*player)
-        }
-    }
-    conn.WriteJSON(wsMsg{Name: "init", Players: playersMap, Number: float64(roundIndex)});
-
+    conn.WriteJSON(wsMsg{Name: "init", Players: sendPlayers(), Number: float64(roundIndex), Message: remoteAddr});
 
     read:
     for {
@@ -221,17 +290,33 @@ func handleHostWebSocket(w http.ResponseWriter, r *http.Request) {
             }
             
         case "weigh":
-            if roundIndex < 4 {
-                log.Println("Err: we are not done")
+            if roundIndex != 4 {
+                log.Println("Err: was not expecting that")
                 break
             }
             roundIndex++
+            gameState = Over
 
             CalculatePoints(msg.Number)
-            // Send scores to host
-            conn.WriteJSON(wsMsg{Name: "score", Players: sendPlayers(), Number: float64(roundIndex)})
+            // Send scores to host (after updating player list)
             // TODO broadcast scores
             
+            // Manage disconnected players
+            for _, wp := range waitingPlayers {
+                // Add players in queue for next game
+                wp.resetGuesses()
+                wp.Ready = false
+                players[wp]=true
+            }
+            waitingPlayers = make(map[string]*Player)
+            for _, dp := range disconnectedPlayers {
+                // Won't be able to join mid game if reconnected
+                dp.Round = -1
+            }
+            
+            conn.WriteJSON(wsMsg{Name: "score", Players: sendPlayers(), Number: float64(roundIndex)})
+            broadcast(&wsMsg{Name: "next", Number: float64(roundIndex)}, nil)
+
         case "serverError":
             log.Printf("Server error: %v", msg)
 
@@ -265,7 +350,23 @@ func generateQR(name string, content string){
             panic(err)
         }
 
-        w, err := standard.New(name)
+        input, _ := os.Open("scale.png")
+        defer input.Close()
+
+        // Decode the image (from PNG to image.Image):
+        src, _ := png.Decode(input)
+
+        var ratio float64 = float64(src.Bounds().Max.Y) / float64(src.Bounds().Max.X)
+        // Set the expected size that you want:
+        dst := image.NewRGBA(image.Rect(0, 0, 96, int(math.Round(96 * ratio))))
+        // Resize:
+        draw.NearestNeighbor.Scale(dst, dst.Rect, src, src.Bounds(), draw.Over, nil)
+
+        options := []standard.ImageOption{
+            standard.WithLogoImage(dst),
+        }
+
+        w, err := standard.New(name, options...)
         if err = qrc.Save(w); err != nil {
             panic(err)
         }
@@ -288,9 +389,11 @@ func fromJSON(conn *websocket.Conn) wsMsg {
         
         if websocket.IsUnexpectedCloseError(err,
             websocket.CloseGoingAway,
-            websocket.CloseAbnormalClosure) {
+            websocket.CloseAbnormalClosure) ||
+            // Mobile disconnect
+            strings.Contains(err.Error(), "closed by the remote host") {
             log.Printf("WebSocket error: %v", err)
-            return  wsMsg{Name: "websocketError", Message: err.Error()}
+            return  wsMsg{Name: "closeError", Message: err.Error()}
         }
         
         log.Printf("Error reading JSON message: %v", err)
@@ -328,21 +431,23 @@ func AllReady()bool{
 func NextRound(){
     roundIndex++
 
+    newGame := roundIndex > 5
+
     // If game over, start new game
-    if roundIndex > 5 {
+    if newGame {
         roundIndex = 1
-        // Reset guesses
-        for player := range players {
-            player.Guesses = [3]float64{}
-        }
     }
     
     msg := &wsMsg{Name: "next", Number: float64(roundIndex)}
     sendHost(msg)
     broadcast(msg, nil)
-
+    
     // Reset all ready state (reused to know who guessed)
     for player := range players {
+        // Reset guesses
+        if newGame {
+            player.resetGuesses()
+        }
         player.Ready = false
     }
 }
