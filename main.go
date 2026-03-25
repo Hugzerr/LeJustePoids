@@ -94,27 +94,19 @@ var gameState = Joining
 var remoteAddr string
 
 func main() {
-    c_fs := http.FileServer(http.Dir("./static/common"))
-	http.Handle("/common/", http.StripPrefix("/common/", c_fs))
-
-    
-    // Player client
-	http.Handle("/player/", http.StripPrefix("/player/", c_fs))
-    // p_fs := http.FileServer(http.Dir("./static/player"))
-	// http.Handle("/", p_fs)
+    // Static files
+    fs := http.FileServer(http.Dir("./static"))
+	http.Handle("/", fs)
     
     // Host client + Websocket
-    h_fs := http.FileServer(http.Dir("./static/host"))
-	http.HandleFunc("/host/", func (w http.ResponseWriter, r *http.Request)  {        
+	http.HandleFunc("/ws", func (w http.ResponseWriter, r *http.Request)  {        
         // Same machine only
         if !isLocal(r.RemoteAddr) {
-            http.Error(w, "403 Forbidden: Localhost access only", http.StatusForbidden)
-            return
+            handlePlayerWebSocket(w, r)
+        } else {
+            handleHostWebSocket(w, r);
         }
-        http.StripPrefix("/host/", h_fs).ServeHTTP(w, r)
     })
-    http.HandleFunc("/ws", handlePlayerWebSocket)
-    http.HandleFunc("/host/ws", handleHostWebSocket)
     
     log.Println("LAN Game Server running on :" + PORT)
     
@@ -128,7 +120,7 @@ func main() {
         // exec.Command("cmd", "/c", "start", localAddr + "/host").Run()
         }()
     
-    generateQR("./static/host/linkQR.jpeg", remoteAddr)
+    generateQR("./static/linkQR.jpeg", remoteAddr)
     
     // Start server
     log.Fatal(http.ListenAndServe("0.0.0.0:" + PORT, nil))

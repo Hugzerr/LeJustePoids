@@ -29,7 +29,7 @@ function app() {
 
     commonInit() {
       // Create WebSocket connection.
-      const conn = new WebSocket("ws://" + location.host + this.wsEndpoint);
+      const conn = new WebSocket("ws://" + location.host + "/ws");
 
       conn.onmessage = (evt) => {
         const data = JSON.parse(evt.data);
@@ -81,7 +81,6 @@ const GAME_STATES = [
 function host() {
   return {
     isHost: true,
-    wsEndpoint: "/host/ws",
     allReady: false,
     players: {},
     leaderboard: [],
@@ -89,6 +88,8 @@ function host() {
       value: "",
       unit: "g",
     },
+    playerAddr: "",
+
     init() {
       const conn = this.commonInit();
 
@@ -207,7 +208,6 @@ function host() {
 function player() {
   return {
     isHost: false,
-    wsEndpoint: "/ws",
 
     // Profile
     avatarID: "balance",

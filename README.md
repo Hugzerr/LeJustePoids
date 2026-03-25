@@ -10,7 +10,7 @@ Rejoint par les joueurs sur mobile (webapp) pour saisir leurs prédictions
 ## Tailwind
 
 ```
-.\static\tailwindcss.exe -i .\static\common\input.css -o .\static\common\style.css --watch
+.\build\tailwindcss.exe -i .\static\input.css -o .\static\style.css --watch
 ```
 
 ## Server
